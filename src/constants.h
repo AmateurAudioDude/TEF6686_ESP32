@@ -12,7 +12,7 @@
 #define VOL_MAX                     10
 #endif
 
-#define VERSION "v2.20.14"
+#define VERSION "v2.20.14 (AAD)" // AAD
 
 #define OFF                         0
 #define REVERSE                     false
@@ -348,6 +348,11 @@
 #define EE_BYTE_MEMDOUBLEPI           2229
 #define EE_STRING_RABBITEARSUSER      2230
 #define EE_STRING_RABBITEARSPASSWORD  2241
+#define EE_BYTE_STEREORANGE           2248  // AAD
+#define TEXT_AAD                      1000  // AAD
+#define EE_BYTE_CONTROLSENSITIVITY    2250  // AAD
+#define EE_BYTE_LOWLEVELSENSITIVITY   2251  // AAD
+#define EE_BYTE_METERMODE             2252  // aad meter
 #define EE_BYTE_WAITONLYONSIGNAL      2253
 #define EE_UINT16_CALTOUCH1           2254
 #define EE_UINT16_CALTOUCH2           2258
@@ -427,6 +432,7 @@ enum LONGBANDBUTTONPRESS {
 };
 
 enum menupage {INDEX, MAINSETTINGS, AUDIOSETTINGS, DISPLAYSETTINGS, RDSSETTINGS, FMSETTINGS, AMSETTINGS, CONNECTIVITY, DXMODE, AUTOMEM, DEVICESETTINGS
+               , FMADVSETTINGS // AAD
               };
 
 enum AUTOMEMPIMODES {

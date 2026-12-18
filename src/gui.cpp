@@ -5,6 +5,7 @@
 #include "constants.h"
 #include "audiocues.h"
 #include "eibi.h"
+#include "aad_settings.h" // AAD
 #include <WiFi.h>
 #include <Wire.h>
 #include <EEPROM.h>
@@ -3423,16 +3424,26 @@ void BuildDisplay() {
 
   if (!showmodulation) tft.drawLine(16, 143, 189, 143, GreyoutColor); else tft.drawLine(16, 143, 189, 143, ActiveColor);
 
-  for (byte segments = 0; segments < 84; segments++) {
-    if (segments > 54) {
+  for (byte segments = 0; segments < 55; segments++) {
+    if (((segments + 1) % 6) == 0) {
+      int tickColor = (MeterMode && segments == 53) ? BarSignificantColor : BarInsignificantColor; // aad meter
+      int tickX = 22 + (2 * segments) - ((MeterMode && segments == 53) ? 2 : 0); // aad meter
+      tft.fillRect(tickX, 112, 2, 2, tickColor);
+      if (!showmodulation) tft.fillRect(tickX, 141, 2, 2, GreyoutColor); else tft.fillRect(tickX, 141, 2, 2, tickColor);
+    }
+  }
+  if (MeterMode) {
+    // aad meter
+    const byte aboveS9Ticks[6] = {136, 147, 158, 168, 178, 188}; // aad meter
+    for (byte i = 0; i < 6; i++) {
+      tft.fillRect(aboveS9Ticks[i], 112, 2, 2, BarSignificantColor); // aad meter
+      if (!showmodulation) tft.fillRect(aboveS9Ticks[i], 141, 2, 2, GreyoutColor); else tft.fillRect(aboveS9Ticks[i], 141, 2, 2, BarSignificantColor);
+    }
+  } else {
+    for (byte segments = 55; segments < 84; segments++) {
       if (((segments - 53) % 10) == 0) {
         tft.fillRect(22 + (2 * segments), 112, 2, 2, BarSignificantColor);
         if (!showmodulation) tft.fillRect(22 + (2 * segments), 141, 2, 2, GreyoutColor); else tft.fillRect(22 + (2 * segments), 141, 2, 2, BarSignificantColor);
-      }
-    } else {
-      if (((segments + 1) % 6) == 0) {
-        tft.fillRect(22 + (2 * segments), 112, 2, 2, BarInsignificantColor);
-        if (!showmodulation) tft.fillRect(22 + (2 * segments), 141, 2, 2, GreyoutColor); else tft.fillRect(22 + (2 * segments), 141, 2, 2, BarInsignificantColor);
       }
     }
   }
@@ -3451,8 +3462,15 @@ void BuildDisplay() {
   tftPrint(ALEFT, "5", 61, 115, ActiveColor, ActiveColorSmooth, 16);
   tftPrint(ALEFT, "7", 81, 115, ActiveColor, ActiveColorSmooth, 16);
   tftPrint(ALEFT, "9", 101, 115, ActiveColor, ActiveColorSmooth, 16);
-  tftPrint(ALEFT, "+10", 127, 115, ActiveColor, ActiveColorSmooth, 16);
-  tftPrint(ALEFT, "+30", 160, 115, ActiveColor, ActiveColorSmooth, 16);
+  if (MeterMode) {
+    // aad meter
+    tftPrint(ALEFT, "+20", 125, 115, ActiveColor, ActiveColorSmooth, 16);
+    tftPrint(ALEFT, "+40", 146, 115, ActiveColor, ActiveColorSmooth, 16);
+    tftPrint(ALEFT, "+60", 167, 115, ActiveColor, ActiveColorSmooth, 16);
+  } else {
+    tftPrint(ALEFT, "+10", 127, 115, ActiveColor, ActiveColorSmooth, 16);
+    tftPrint(ALEFT, "+30", 160, 115, ActiveColor, ActiveColorSmooth, 16);
+  }
 
   if (!showmodulation) {
     tftPrint(ACENTER, "A", 7, 128, GreyoutColor, BackgroundColor, 16);
@@ -5014,6 +5032,7 @@ void DoMenu() {
   if (!menuopen) {
     int child = -1;
     if (menupage == MAINSETTINGS && menuitem == 0) child = DEVICESETTINGS;
+    if (menupage == AUDIOSETTINGS && menuitem == 8) child = FMADVSETTINGS; // AAD
     if (child >= 0) {
       cueOpen();
       menupage = child;
@@ -6343,9 +6362,10 @@ static byte setupValue;
 static bool meterCalibrationActive;
 
 bool IsSetupPage(byte page) {
-  return page == DEVICESETTINGS;
+  return page == DEVICESETTINGS || page == FMADVSETTINGS; // AAD
 }
 int SetupMenuTitle(byte page) {
+  if (page == FMADVSETTINGS) return TEXT_AAD; // AAD
   if (page == DEVICESETTINGS) return 335;
   return 189 + page - 1;
 }
@@ -6377,11 +6397,14 @@ static bool SetupIsAction(byte page, byte item) {        // yes / no prompts
 }
 int SetupMenuLabel(byte page, byte item) {
   if (page == MAINSETTINGS && item == 0) return 334;
+  if (page == AUDIOSETTINGS && item == 8) return TEXT_AAD; // AAD
+  if (page == FMADVSETTINGS) return AadLabel(item); // AAD
   static const int device[] = {108, 338, 339, 341, 340, 350, 342, 283, 343, 81};
   if (page == DEVICESETTINGS && DeviceRow(item) != DEV_NONE) return device[DeviceRow(item)];
   return 0;
 }
 static byte SetupCurrentValue(byte page, byte item) {
+  if (page == FMADVSETTINGS) return AadCurrentValue(item); // AAD
   if (page == DEVICESETTINGS) {
     switch (DeviceRow(item)) {
       case DEV_MODEL: return hardwaremodel;
@@ -6396,6 +6419,7 @@ static byte SetupCurrentValue(byte page, byte item) {
   return 0;
 }
 static String SetupValueText(byte page, byte item, byte value) {
+  if (page == FMADVSETTINGS) return AadValueText(item, value); // AAD
   if (page == DEVICESETTINGS && DeviceRow(item) == DEV_MODEL) return textUI(109 + value);
   if (SetupIsAction(page, item)) return textUI(value ? 345 : 344);
   if (page == DEVICESETTINGS && DeviceRow(item) == DEV_METER) return textUI(349);
@@ -6467,6 +6491,7 @@ void DrawTouchCalibrationScreen() {
   DrawSetupTitle(textUI(282), 120, ActiveColor, ActiveColorSmooth);
 }
 static byte SetupValueCount() {
+  if (menupage == FMADVSETTINGS) return AadValueCount(menuitem); // AAD
   if (DeviceRow(menuitem) == DEV_MODEL) return RADIO_HARDWARE_CNT;
   if (DeviceRow(menuitem) == DEV_SPI) return SPI_SPEED_COUNT;
   return 2;
@@ -6498,6 +6523,7 @@ void AdjustSetupMenu(bool dir) {
   if (meterCalibrationActive) return;
   const byte count = SetupValueCount();
   setupValue = (setupValue + (dir ? 1 : count - 1)) % count;
+  if (menupage == FMADVSETTINGS) AadApply(menuitem, setupValue); // AAD
   DrawSetupValue();
   CueSetupValue();
 }
@@ -6572,6 +6598,11 @@ void BackSetupMenu() {
   CancelSetupMenu();
   if (menuopen) {
     menuopen = false;
+  } else if (menupage == FMADVSETTINGS) { // AAD
+    menuitem = 8;
+    menuoption = ITEM9;
+    menupage = AUDIOSETTINGS;
+    submenu = true;
   } else {
     menuitem = 0;
     menuoption = ITEM1;
