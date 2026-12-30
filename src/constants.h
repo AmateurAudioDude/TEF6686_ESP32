@@ -12,7 +12,7 @@
 #define VOL_MAX                     10
 #endif
 
-#define VERSION "v3.0.0"
+#define VERSION "v3.0.0 (AAD)" // AAD
 
 #define OFF                         0
 #define REVERSE                     false
@@ -187,7 +187,8 @@
 #define EE_PRESETS_CNT                99    // When set > 99 change the complete EEPROM adressing!
 #define EE_CHECKBYTE_VALUE            20     // 0 ~ 255,add new entry, change for new value
 #define EE_PRESETS_FREQUENCY          0     // Default value when memory channel should be skipped!
-#define EE_TOTAL_CNT                  2719  // Total occupied eeprom bytes
+#define EE_TOTAL_CNT                  2800  // Total occupied eeprom bytes, 2719 without AAD // AAD
+#define EE_UINT16_PPM                 2796  // AAD, 2719 to 2795 are free for new settings of the original
 
 #define EE_PRESETS_BAND_START         0     // 99 * 1 byte
 #define EE_PRESET_BW_START            99    // 99 * 1 byte
@@ -297,6 +298,12 @@
 #define EE_BYTE_MEMDOUBLEPI           2229
 #define EE_STRING_RABBITEARSUSER      2230
 #define EE_STRING_RABBITEARSPASSWORD  2241
+#define EE_BYTE_STEREORANGE           2248  // AAD
+#define TEXT_AAD                      1000  // AAD
+#define TEXT_PPM                      999   // AAD
+#define EE_BYTE_CONTROLSENSITIVITY    2250  // AAD
+#define EE_BYTE_LOWLEVELSENSITIVITY   2251  // AAD
+#define EE_BYTE_METERMODE             2252  // aad meter
 #define EE_BYTE_WAITONLYONSIGNAL      2253
 #define EE_UINT16_CALTOUCH1           2254
 #define EE_UINT16_CALTOUCH2           2258
@@ -388,6 +395,7 @@ enum LONGBANDBUTTONPRESS {
 };
 
 enum menupage {INDEX, MAINSETTINGS, AUDIOSETTINGS, DISPLAYSETTINGS, RDSSETTINGS, FMSETTINGS, AMSETTINGS, CONNECTIVITY, DXMODE, AUTOMEM, DEVICESETTINGS
+               , FMADVSETTINGS // AAD
               };
 
 enum AUTOMEMPIMODES {

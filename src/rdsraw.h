@@ -21,7 +21,7 @@ class RdsRaw {
     bool synced() const { return locked && confirmed; }
     bool sure(uint16_t pi) const { return summed && pi == foundStation; }                        // This PI code came out of many groups together
 
-  private:
+  protected: // AAD
     enum Repair : uint8_t { CLEAN, SINGLE, DOUBLE, NONE };                                       // Number of reading errors that were repaired
     void addBit(bool bit);
     void addBlock(uint8_t number, uint32_t word, uint32_t end);
@@ -40,8 +40,8 @@ class RdsRaw {
     static Sum *Memory();
     void sumPosition();
     void clearPositions();
-    void clearData();
-    void finishGroup();
+    virtual void clearData(); // AAD
+    virtual void finishGroup(); // AAD
     bool matchB();
     void sumData(uint8_t number, Sum &sum);
     bool known(uint8_t number, uint16_t data) const;

@@ -39,6 +39,7 @@ using fs::FS;
 #include "src/spectrum.h"
 #include "src/slideshow.h"
 #include "src/theme_editor.h"
+#include "src/aad_settings.h" // AAD
 
 #include "src/pins.h"
 
@@ -210,6 +211,7 @@ byte BWsetsOpen[BW_PLACES][BW_KINDS], demodOpen;
 byte chipmodel;
 byte hardwaremodel;
 byte ContrastSet;
+byte ControlSensitivity; // AAD
 byte CurrentSkin;
 byte CurrentTheme;
 byte displayflip;
@@ -227,12 +229,13 @@ byte amcodectcount;
 byte amgain;
 byte HighCutLevel;
 byte HighCutOffset;
-byte items[11] = {10, 10, 8, 10, 10, 10, 10, 10, 10, 9, 7};  // the Device page count is set by BuildMenu()
+byte items[12] = {10, 10, 10, 10, 10, 10, 10, 10, 10, 9, 7, 4};  // the Device page count is set by BuildMenu() // AAD
 byte iMSEQ;
 byte iMSset;
 byte language;
 byte licold;
 byte longbandpress;
+byte LowLevelSensitivity; // AAD
 byte memdoublepi;
 byte memorypos;
 byte memoryposold;
@@ -240,6 +243,7 @@ byte memoryposprevious;
 byte memoryposstatus;
 byte mempionly;
 byte memstartpos;
+byte MeterMode; // aad meter
 byte memstoppos;
 byte menuitem;
 byte menupage;
@@ -265,6 +269,7 @@ byte nowToggleSWMIBand = 1;
 byte stepsize;
 bool finestep;                         // When stepsize is 0: 10 Hz in place of 100 Hz for SSB, 1 kHz in place of the default step for FM
 byte StereoLevel;
+byte StereoRange; // AAD
 byte subnetclient;
 byte TEF;
 byte tot;
@@ -573,7 +578,13 @@ void setup() {
   LowEdgeSet = EEPROM.readUInt(EE_UINT16_FMLOWEDGESET);
   HighEdgeSet = EEPROM.readUInt(EE_UINT16_FMHIGHEDGESET);
   ContrastSet = EEPROM.readByte(EE_BYTE_CONTRASTSET);
+  ControlSensitivity = EEPROM.readByte(EE_BYTE_CONTROLSENSITIVITY); // AAD
+  LowLevelSensitivity = EEPROM.readByte(EE_BYTE_LOWLEVELSENSITIVITY); // AAD
   StereoLevel = EEPROM.readByte(EE_BYTE_STEREOLEVEL);
+  StereoRange = EEPROM.readByte(EE_BYTE_STEREORANGE); // AAD
+  MeterMode = EEPROM.readByte(EE_BYTE_METERMODE); // aad meter
+  radio.crystal = (int)EEPROM.readUInt(EE_UINT16_PPM) - 2000; // AAD
+  if (abs(radio.crystal) > 1000) radio.crystal = 0; // AAD: not saved yet
   bandFM = EEPROM.readByte(EE_BYTE_BANDFM);
   bandAM = EEPROM.readByte(EE_BYTE_BANDAM);
   HighCutLevel = EEPROM.readByte(EE_BYTE_HIGHCUTLEVEL);
@@ -1880,6 +1891,9 @@ void ApplyTunerSettings() {
     radio.setiMS(iMSset == 0);
     radio.setEQ(EQset == 0);
   }
+  radio.setControlSensitivity(ControlSensitivity); // AAD
+  radio.setLowLevelSensitivity(LowLevelSensitivity); // AAD
+  radio.setStereoRange(StereoRange); // AAD
   radio.setStereoLevel(StereoLevel);
   radio.setHighCutLevel(HighCutLevel);
   radio.setHighCutOffset(HighCutOffset);
@@ -3230,6 +3244,20 @@ void ShowFreq(int mode) {
   }
 }
 
+// aad meter
+int16_t IARUSegments(float dBuV, float dBuVAtS9) {
+  const float S9_SEGMENT = 53.0;
+  const float ABOVE_S9_SEGMENTS = 34.0;
+  const float ABOVE_S9_RANGE_DB = 60.0;
+  float segment;
+  if (dBuV <= dBuVAtS9) {
+    segment = dBuV - dBuVAtS9 + S9_SEGMENT;
+  } else {
+    segment = S9_SEGMENT + (dBuV - dBuVAtS9) * (ABOVE_S9_SEGMENTS / ABOVE_S9_RANGE_DB);
+  }
+  return (int16_t)constrain(segment, 0, 87);
+}
+
 void ShowSignalLevel() {
   SAvg = (((SAvg * 9) + 5) / 10) + SStatus;
   SAvg2 = (((SAvg2 * 9) + 5) / 10) + CN;
@@ -3285,14 +3313,43 @@ void ShowSignalLevel() {
 
     if (!menu) analogWrite(SMETERPIN, smeter);
 
+// AAD begin
+    static int16_t SignalHistory[8];
+    static byte SignalHistoryCount = 0;
+    static byte SignalHistoryIndex = 0;
+    static unsigned long SignalHistoryTimer = 0;
+    static byte SignalHistoryBand = 0;
+    static unsigned int SignalHistoryFreq = 0;
+    static int16_t SignalAvg = 0;
+
+    unsigned int currentFreq = (band == BAND_FM ? frequency : (band == BAND_OIRT ? frequency_OIRT : frequency_AM));
+    if (band != SignalHistoryBand || currentFreq != SignalHistoryFreq) {
+      SignalHistoryBand = band;
+      SignalHistoryFreq = currentFreq;
+      SignalHistoryCount = 0;
+      SignalHistoryIndex = 0;
+    }
+
+    if (SignalHistoryCount == 0 || millis() - SignalHistoryTimer >= 100) {
+      SignalHistoryTimer = millis();
+      SignalHistory[SignalHistoryIndex] = SStatus;
+      SignalHistoryIndex = (SignalHistoryIndex + 1) % 8;
+      if (SignalHistoryCount < 8) SignalHistoryCount++;
+      int32_t sum = 0;
+      for (byte i = 0; i < SignalHistoryCount; i++) sum += SignalHistory[i];
+      SignalAvg = round((float)sum / SignalHistoryCount);
+    }
+// AAD end
     int SStatusprint = 0;
-    if (unit == 0) SStatusprint = SStatus;
-    if (unit == 1) SStatusprint = ((SStatus * 100) + 10875) / 100;
-    if (unit == 2) SStatusprint = round((float(SStatus) / 10.0 - 10.0 * log10(75) - 90.0) * 10.0);
+// AAD begin
+    if (unit == 0) SStatusprint = SignalAvg;
+    if (unit == 1) SStatusprint = ((SignalAvg * 100) + 10875) / 100;
+    if (unit == 2) SStatusprint = round((float(SignalAvg) / 10.0 - 10.0 * log10(75) - 90.0) * 10.0);
+// AAD end
 
     static int DisplayedSignalSegments = 0;
 
-    if (!SpectrumCovers() && (SStatusprint > (SStatusold + 3) || SStatusprint < (SStatusold - 3))) {
+    if (!SpectrumCovers() && SStatusprint != SStatusold) { // AAD
       if (advancedRDS) {
         tftReplace(ARIGHT, String(SStatusold / 10) + "." + String(abs(SStatusold % 10)),
                    String(SStatusprint / 10) + "." + String(abs(SStatusprint % 10)),
@@ -3306,12 +3363,15 @@ void ShowSignalLevel() {
                    "." + String(abs(SStatusprint % 10)),
                    285, 102, FreqColor, FreqColorSmooth, BackgroundColor, 28);
 
-        if (band < BAND_GAP || (band == BAND_AIR && radio.demodAIR == DEMOD_WFM)) {
-          DisplayedSignalSegments = constrain(map(SStatus / 10, 0, 70, 0, 100), 0, 87);
+        const bool fmMeter = band < BAND_GAP || (band == BAND_AIR && radio.demodAIR == DEMOD_WFM); // aad meter
+        if (MeterMode) {
+          DisplayedSignalSegments = IARUSegments(SignalAvg / 10.0, fmMeter ? 22.75 : 42.75); // aad meter
+        } else if (fmMeter) {
+          DisplayedSignalSegments = constrain(map(SignalAvg / 10, 0, 70, 0, 100), 0, 87); // AAD
         } else {
           // S9 is 50 uV (34 dBuV) and an S point is 6 dB, on VHF too: with the table for above 30 MHz (S9 at 14 dBuV) the
           // noise of this tuner alone reads S6 to S7. A segment is 1 dB and the mark of S9 is at segment 57
-          DisplayedSignalSegments = constrain((SStatus + 230) / 10, 0, 87);
+          DisplayedSignalSegments = constrain((SignalAvg + 230) / 10, 0, 87); // AAD
         }
 
         // 87 segments: one colour up to 25 %, a gradient to 60 %, the other colour above
@@ -3873,7 +3933,8 @@ void doSquelch() {
 #ifdef ATTAKY                                                                                   // No squelch potentiometer, the menu level is the squelch
   if (!XDRGTKUSB && !XDRGTKTCP && usesquelch && !autosquelch) Squelch = SquelchLevelValue();
 #else
-  if (!XDRGTKUSB && !XDRGTKTCP && usesquelch && !autosquelch && (fixedsquelch || !keylock)) Squelch = fixedsquelch ? SquelchLevelValue() : map(analogRead(PIN_POT), 0, 4095, -100, 920);
+  if (!XDRGTKUSB && !XDRGTKTCP && usesquelch && !autosquelch && (fixedsquelch || !keylock)) Squelch = fixedsquelch ? SquelchLevelValue() : map(analogRead(PIN_POT), 0, 3584, 920, -100); // AAD
+  if (Squelch < -95) Squelch = -100; // AAD
 #endif
   if (Squelch < - 800) Squelch = -100;
   if (Squelch > 900) Squelch = 920;
@@ -4262,6 +4323,7 @@ void updateiMS() {
       }
       radio.setiMS(0);
     }
+    radio.updateFMPatch(); // AAD
   }
 }
 
@@ -5555,18 +5617,23 @@ void DefaultSettings() {
   EEPROM.writeUInt(EE_UINT16_FREQUENCY_OIRT, FREQ_FM_OIRT_START);
   EEPROM.writeByte(EE_BYTE_VOLSET, 0);
   EEPROM.writeUInt(EE_UINT16_CONVERTERSET, 0);
-  EEPROM.writeUInt(EE_UINT16_FMLOWEDGESET, 875);
+  EEPROM.writeUInt(EE_UINT16_FMLOWEDGESET, 870); // AAD Default
   EEPROM.writeUInt(EE_UINT16_FMHIGHEDGESET, 1080);
   EEPROM.writeByte(EE_BYTE_CONTRASTSET, 50);
+  EEPROM.writeByte(EE_BYTE_CONTROLSENSITIVITY, 8); // AAD
+  EEPROM.writeByte(EE_BYTE_LOWLEVELSENSITIVITY, 8); // AAD
   EEPROM.writeByte(EE_BYTE_STEREOLEVEL, 0);
+  EEPROM.writeByte(EE_BYTE_STEREORANGE, 24); // AAD
+  EEPROM.writeByte(EE_BYTE_METERMODE, 1); // aad meter
+  EEPROM.writeUInt(EE_UINT16_PPM, 2000); // AAD
   EEPROM.writeByte(EE_BYTE_BANDFM, FM_BAND_ALL);
   EEPROM.writeByte(EE_BYTE_BANDAM, AM_BAND_ALL);
-  EEPROM.writeByte(EE_BYTE_HIGHCUTLEVEL, 70);
-  EEPROM.writeByte(EE_BYTE_HIGHCUTOFFSET, 0);
+  EEPROM.writeByte(EE_BYTE_HIGHCUTLEVEL, 50); // AAD Default
+  EEPROM.writeByte(EE_BYTE_HIGHCUTOFFSET, 30); // AAD Default
   EEPROM.writeByte(EE_BYTE_LEVELOFFSET, 0);
   EEPROM.writeByte(EE_BYTE_RTBUFFER, 1);
   EEPROM.writeByte(EE_BYTE_EDGEBEEP, 0);
-  EEPROM.writeByte(EE_BYTE_SOFTMUTEAM, 1);
+  EEPROM.writeByte(EE_BYTE_SOFTMUTEAM, 0); // AAD Default
   EEPROM.writeByte(EE_BYTE_SOFTMUTEFM, 0);
   EEPROM.writeUInt(EE_UINT16_FREQUENCY_AM, 828);
   EEPROM.writeByte(EE_BYTE_LANGUAGE, 0);
@@ -5591,7 +5658,7 @@ void DefaultSettings() {
   EEPROM.writeUInt(EE_UINT16_WIFI_SUBNET, 0);
   EEPROM.writeByte(EE_BYTE_SHOWSWMIBAND, 1);
   EEPROM.writeByte(EE_BYTE_RDS_FILTER, 1);
-  EEPROM.writeByte(EE_BYTE_RDS_PIERRORS, 0);
+  EEPROM.writeByte(EE_BYTE_RDS_PIERRORS, 1); // AAD
   EEPROM.writeUInt(EE_UINT16_FREQUENCY_LW, 180);
   EEPROM.writeUInt(EE_UINT16_FREQUENCY_MW, 540);
   EEPROM.writeUInt(EE_UINT16_FREQUENCY_SW, 1800);
@@ -5609,12 +5676,12 @@ void DefaultSettings() {
   EEPROM.writeByte(EE_BYTE_AUDIOMODE, 0);
   EEPROM.writeByte(EE_BYTE_TOUCH_ROTATING, 0);
   EEPROM.writeByte(EE_BYTE_POWEROPTIONS, 1);
-  EEPROM.writeByte(EE_BYTE_CURRENTTHEME, 0);
+  EEPROM.writeByte(EE_BYTE_CURRENTTHEME, 5);  // AAD
   ThemeReset();
   EEPROM.writeByte(EE_BYTE_FMDEFAULTSTEPSIZE, 1);
   EEPROM.writeByte(EE_BYTE_SCREENSAVERSET, 0);
   EEPROM.writeInt(EE_INT16_AMLEVELOFFSET, 0);
-  EEPROM.writeByte(EE_BYTE_UNIT, 0);
+  EEPROM.writeByte(EE_BYTE_UNIT, 2); // AAD
   EEPROM.writeByte(EE_BYTE_AF, 0);
   EEPROM.writeByte(EE_BYTE_STEREO, 1);
   EEPROM.writeByte(EE_BYTE_BATTERY_OPTIONS, BATTERY_VALUE);
@@ -5983,6 +6050,11 @@ void endMenu() {
   EEPROM.writeUInt(EE_UINT16_FMHIGHEDGESET, HighEdgeSet);
   EEPROM.writeByte(EE_BYTE_CONTRASTSET, ContrastSet);
   EEPROM.writeByte(EE_BYTE_STEREOLEVEL, StereoLevel);
+  EEPROM.writeByte(EE_BYTE_CONTROLSENSITIVITY, ControlSensitivity); // AAD
+  EEPROM.writeByte(EE_BYTE_LOWLEVELSENSITIVITY, LowLevelSensitivity); // AAD
+  EEPROM.writeByte(EE_BYTE_STEREORANGE, StereoRange); // AAD
+  EEPROM.writeByte(EE_BYTE_METERMODE, MeterMode); // aad meter
+  EEPROM.writeUInt(EE_UINT16_PPM, radio.crystal + 2000); // AAD
   EEPROM.writeByte(EE_BYTE_BANDFM, bandFM);
   EEPROM.writeByte(EE_BYTE_BANDAM, bandAM);
   EEPROM.writeByte(EE_BYTE_HIGHCUTLEVEL, HighCutLevel);
@@ -7084,6 +7156,7 @@ uint16_t HSVtoRGB565(float h, float s, float v) {
 }
 
 const char* textUI(uint16_t number) {
+  if (const char* aad = AadText(number)) return aad; // AAD
   if (number >= language_entrynumber) return "Overflow";
   return (const char*)pgm_read_ptr(&(myLanguage[language][number]));
 }

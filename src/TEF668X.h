@@ -775,7 +775,10 @@ class TEF6686 {
     void setOffset(int8_t offset);
     void setAMOffset(int8_t offset);
     void setFMSI(uint8_t mode);
+    void setControlSensitivity(uint16_t level); // AAD
+    void setLowLevelSensitivity(uint16_t level); // AAD
     void setStereoLevel(uint8_t start);
+    void setStereoRange(uint8_t start); // AAD
     void setUnMute();
     void setVolume(int8_t volume);
     void updateLevel();                                                                         // Keeps the noise down in AM and SSB, call it from the loop
@@ -785,6 +788,7 @@ class TEF6686 {
     void toneSilence();
     void toneSet(int16_t amplitude1, uint16_t frequency1, int16_t amplitude2 = 0, uint16_t frequency2 = 0);
     void extendBW(bool yesno);
+    void updateFMPatch(); // AAD
     void prepareBlockA(void);                                                                   // After SetFreq, when getBlockA is going to be used
     uint16_t getBlockA(void);
     String trimTrailingSpaces(String str);
@@ -813,6 +817,8 @@ class TEF6686 {
     byte demodLM = DEMOD_AM;                                                                    // LW and MW: AM or SAM
     bool mirrored = false;                                                                      // The spectrum is upside down at the detector, set by SetFreqFine
     byte fine = 0;                                                                              // 10 Hz part of the frequency, for SetFreqFine
+    int crystal = 0;                                                                            // AAD: 0.1 ppm, above 0 when stations only sound right on a higher frequency
+    long crystalHz(unsigned int frequency) { return (long)frequency * crystal / 10000; }        // AAD: what that is at a frequency in kHz
     bool afmethodB;
     byte underscore;
     bool ps_process;
@@ -883,5 +889,9 @@ class TEF6686 {
     uint16_t doubletestfreq;
     time_t lastrdstime;
     int32_t lasttimeoffset;
+    bool autoBandwidth; // AAD
+    uint16_t setFMControlSensitivity; // AAD
+    uint16_t setFMLowLevelSensitivity; // AAD
+    uint8_t stereoStartRange; // AAD
 };
 #endif

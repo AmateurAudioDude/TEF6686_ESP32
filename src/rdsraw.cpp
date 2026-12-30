@@ -17,8 +17,8 @@ static const int16_t REPAIR_LIMIT = 130;    // Repaired blocks bring it no highe
 static const uint8_t STATION_LEAK = 32;     // The sums follow the last 32 or 8 repeats
 static const uint8_t DATA_LEAK = 8;
 static const float STATION_QUALITY = 1.95f; // How much the repeats have to agree. Below 1.9 noise gives a PI code now and then
-static const float DATA_QUALITY = 1.8f;
-static const uint8_t B_ERRORS = 3;          // Most reading errors in a block B that is recognised
+static const float DATA_QUALITY = 1.6f; // AAD: was 1.8, only until the PI code is known, then rdstext.cpp does it
+static const uint8_t B_ERRORS = 4;          // Most reading errors in a block B that is recognised // AAD: was 3
 static const uint16_t SERVICE_BITS = 0x07E0;
 static const uint16_t offsets[] = {0x0FC, 0x198, 0x168, 0x1B4, 0x350};  // A, B, C, D, C'; also the syndromes of good blocks
 

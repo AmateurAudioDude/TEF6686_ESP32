@@ -6,14 +6,16 @@
 #include "constants.h"
 #include "usa_stations.h"
 #include "rdsraw.h"
+#include "rdstext.h" // AAD
 #include "rds2.h"
 
 extern void ApplyTunerSettings();
 extern bool Data_Accelerator;
+extern byte iMSset, fmnb; // AAD
 
 // RDS is decoded in rdsraw.cpp from the raw bits, that works with much weaker signals than the decoder in
 // the tuner. Only the checks of other frequencies use that one, it gives the first PI code quickly.
-static RdsRaw rdsRaw;
+static RdsText rdsRaw; // AAD
 static bool rdsRawActive = false;
 static bool rdsFullSearch = false;
 static unsigned long rdsRawTimer = 0;
@@ -249,6 +251,8 @@ static uint16_t tunedAM = 0;              // Last AM tune command, 0 when the tu
 static uint16_t fmRecord[2];              // The width (kHz) the two spare FM filter records hold, see setFMBandw()
 static byte fmRecordLast = 0;
 static uint16_t fmOwnWidth = 0;           // In kHz when such a filter is on
+static uint16_t fmWidth = 0;              // AAD: the last width of setFMBandw()
+static bool fmExtended = false;           // AAD: the last choice of extendBW()
 static uint16_t amSet[2] = {30, 40};      // The width (0.1 kHz) the first two AM filter sets hold, see setAMFilter()
 static byte amSetLast = 0;
 
@@ -409,13 +413,30 @@ void TEF6686::power(bool mode) {
 }
 
 void TEF6686::extendBW(bool yesno) {
+  fmExtended = yesno; // AAD
   devTEF_Radio_Extend_BW(yesno);
+}
+
+// FM without a pilot can have polar stereo. V102 has room for that or for RDS2: polar stereo on the OIRT band only
+// AAD: with iMS (0 is on) and the noise blanker both on, that decoder stops RDS on V205
+static byte FMPatch(uint16_t frequency) {
+  if (tunerVersion == 205) return iMSset == 0 && fmnb != 0 ? PATCH_NORMAL : PATCH_POLAR;
+  return tunerVersion == 102 && frequency <= 7400 ? PATCH_POLAR : PATCH_NORMAL;
+}
+
+// AAD: after a change of iMS or the noise blanker. A patch load loses the bandwidth, so that is sent again
+void TEF6686::updateFMPatch() {
+  if (tunedAM != 0 || currentfreq == 0 || (patchVariant != PATCH_NORMAL && patchVariant != PATCH_POLAR)) return;
+  if (patchVariant == FMPatch(currentfreq2)) return;
+  SetFreq(currentfreq2, khz);
+  delay(10);
+  if (autoBandwidth) setFMABandw(); else if (fmWidth) setFMBandw(fmWidth);
+  if (fmExtended) extendBW(true);
 }
 
 void TEF6686::SetFreq(uint16_t frequency, byte kHz) {
   if (Tuner_Rds2_Active()) Rds2Stop();                                                            // Another station
-  // FM without a pilot can have polar stereo. V102 has room for that or for RDS2: polar stereo on the OIRT band only
-  UsePatch(tunerVersion == 205 || (tunerVersion == 102 && frequency <= 7400) ? PATCH_POLAR : PATCH_NORMAL, true);
+  UsePatch(FMPatch(frequency), true); // AAD
   SetKHz(kHz);
   khz = kHz;
   tunedAM = 0;
@@ -527,7 +548,7 @@ void TEF6686::SetFreqAM(uint16_t frequency, bool scan) {
     return;
   }
   UsePatch(mode == DEMOD_NFM ? PATCH_NFM : mode == DEMOD_USB || mode == DEMOD_LSB || mode == DEMOD_CW || mode == DEMOD_RTTY || mode == DEMOD_PSK || mode == DEMOD_SAM ? PATCH_SSB : PATCH_NORMAL);
-  TuneAM(frequency);
+  TuneAM(constrain(frequency + lroundf(crystalHz(frequency) / 1000.0f), 5L, (long)FREQ_SW_END)); // AAD
 }
 
 // Tune_To with mode 5, which the patch for SSB and NFM adds
@@ -550,7 +571,7 @@ void TEF6686::SetFreqFine(unsigned int frequency, byte hundredths) {
   fine = hundredths;
   stationFine = frequency;
   long half = air ? 0 : 500;                                                                    // The patch for LW, MW and SW tunes 0.5 kHz higher
-  long station = frequency * 1000L + hundredths * 10;
+  long station = frequency * 1000L + hundredths * 10 + crystalHz(frequency); // AAD
   if (mode == DEMOD_CW || mode == DEMOD_RTTY || mode == DEMOD_PSK) {                            // Tuned beside the carrier, which then gives a tone
     long tone = mode == DEMOD_CW ? cwPitch : mode == DEMOD_PSK ? PSK_TONE : RTTY_CENTER + rttyShift / 2;   // RTTY shows the mark, the higher one
     bool lower = mode == DEMOD_CW && cwReverse;
@@ -608,6 +629,7 @@ void TEF6686::SetFreqAIR(unsigned int frequency, int tens) {
   if (tens >= 0) rest = part * 10 + tens / 10;                                                  // 100 Hz steps: not a channel
   fine = tens >= 0 ? tens / 10 * 10 : 0;
   unsigned long total = (unsigned long)(frequency - part) * 10 + rest;                          // In 100 Hz
+  total += lroundf(crystalHz(frequency) / 100.0f); // AAD
   Tuner_Write_Memory(tunerVersion == 102 ? 0x07FA : 0x17BA, total % 100);
   TuneAM(total / 100);
 }
@@ -640,11 +662,13 @@ static const int16_t fmOwn[FM_OWN][28] = {
 };
 
 void TEF6686::setFMBandw(uint16_t bandwidth) {
+  autoBandwidth = false; // AAD
+  fmWidth = bandwidth; // AAD
   byte own = 0;
   while (own < FM_OWN && fmOwnWidths[own] != bandwidth) own++;
   if (own == FM_OWN || (tunerVersion != 205 && tunerVersion != 102)) {
     fmOwnWidth = 0;
-    devTEF_Radio_Set_Bandwidth(0, max(bandwidth, (uint16_t)56) * 10);
+    devTEF_Radio_Set_Bandwidth(0, max(bandwidth, (uint16_t)56) * 10, setFMControlSensitivity * 100, setFMLowLevelSensitivity * 100); // AAD
     return;
   }
   const bool v102 = tunerVersion == 102;
@@ -660,7 +684,7 @@ void TEF6686::setFMBandw(uint16_t bandwidth) {
   }
   fmRecordLast = record;
   if (!fmOwnWidth) {                                                                              // The tuner sets the choice itself a moment after the command
-    devTEF_Radio_Set_Bandwidth(0, 560);
+    devTEF_Radio_Set_Bandwidth(0, 560, setFMControlSensitivity * 100, setFMLowLevelSensitivity * 100); // AAD
     delay(10);
   }
   const uint16_t choice = v102 ? 0x0B4D : 0x0BC2;
@@ -835,8 +859,9 @@ void TEF6686::setAMAttenuation(uint16_t start) {
 }
 
 void TEF6686::setFMABandw() {
+  autoBandwidth = true; // AAD
   fmOwnWidth = 0;
-  devTEF_Radio_Set_Bandwidth(1, 3110);
+  devTEF_Radio_Set_Bandwidth(1, 3110, setFMControlSensitivity * 100, setFMLowLevelSensitivity * 100); // AAD
 }
 
 void TEF6686::setiMS(bool mph) {
@@ -1094,14 +1119,29 @@ void TEF6686::setFMNoiseBlanker(uint16_t start) {
 void TEF6686::setStereoLevel(uint8_t start) {
   stereoStart = start;
   if (start == 0 || fmsiActive) {
-    devTEF_Radio_Set_Stereo_Level(0, start * 10, 60);
+    devTEF_Radio_Set_Stereo_Level(0, start * 10, stereoStartRange * 10); // AAD
     devTEF_Radio_Set_Stereo_Noise(0, 240, 200);
     devTEF_Radio_Set_Stereo_Mph(0, 240, 200);
   } else {
-    devTEF_Radio_Set_Stereo_Level(3, start * 10, 60);
+    devTEF_Radio_Set_Stereo_Level(3, start * 10, stereoStartRange * 10); // AAD
     devTEF_Radio_Set_Stereo_Noise(3, 240, 200);
     devTEF_Radio_Set_Stereo_Mph(3, 240, 200);
   }
+}
+
+void TEF6686::setStereoRange(uint8_t start) { // AAD
+  stereoStartRange = start;
+  setStereoLevel(stereoStart);
+}
+
+void TEF6686::setControlSensitivity(uint16_t level) { // AAD
+  setFMControlSensitivity = level;
+  if (autoBandwidth) setFMABandw();
+}
+
+void TEF6686::setLowLevelSensitivity(uint16_t level) { // AAD
+  setFMLowLevelSensitivity = level;
+  if (autoBandwidth) setFMABandw();
 }
 
 void TEF6686::setHighCutOffset(uint8_t start) {
